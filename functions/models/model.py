@@ -37,29 +37,49 @@ class Gaussian1D(Model):
         self.fomCounter += 1
         return value, np.atleast_2d(der).reshape(1,)
 
+    # Previous norm formula, retained for reference.
+    # def compute_RKHS_norm(self, mu, kernel=None):
+    #     mu = np.atleast_2d(mu).reshape(-1,1)
+    #
+    #     if kernel is None:
+    #         kernel_width = mu[-1, 0]
+    #     else: 
+    #         kernel_width = kernel.gamma
+    #
+    #     if kernel_width > 1/np.sqrt(2):
+    #         
+    #         enum  = kernel_width * np.sqrt(np.sqrt(2000*kernel_width**2 - 1) * (np.sqrt(1001*kernel_width**2 - 1) - 33541 * (2**(5/2)) * np.sqrt(2*kernel_width**2 - 1)) + 8999989448 * np.sqrt(2*kernel_width**2 - 1) * np.sqrt(1001*kernel_width**2 - 1))
+    #         denom = np.sqrt(np.sqrt(2*kernel_width**2 - 1) * np.sqrt(1001*kernel_width**2 - 1) * np.sqrt(2000*kernel_width**2 - 1) )
+    #
+    #         return enum / denom
+    #
+    #     else:
+    #         print("Warning: kernel width below limit, choosing lowest as possible")
+    #         kernel_width = 1/np.sqrt(2) + 1e-8
+    #
+    #         enum  = kernel_width * np.sqrt(np.sqrt(2000*kernel_width**2 - 1) * (np.sqrt(1001*kernel_width**2 - 1) - 33541 * (2**(5/2)) * np.sqrt(2*kernel_width**2 - 1)) + 8999989448 * np.sqrt(2*kernel_width**2 - 1) * np.sqrt(1001*kernel_width**2 - 1))
+    #         denom = np.sqrt(np.sqrt(2*kernel_width**2 - 1) * np.sqrt(1001*kernel_width**2 - 1) * np.sqrt(2000*kernel_width**2 - 1) )
+    #
+    #         return enum / denom
+
     def compute_RKHS_norm(self, mu, kernel=None):
-        mu = np.atleast_2d(mu).reshape(-1,1)
+        """Analytic norm for J(x)=-exp(-x**2)+3 exp(-0.001*x**2).
 
-        if kernel is None:
-            kernel_width = mu[-1, 0]
-        else: 
-            kernel_width = kernel.gamma
+        The Gaussian kernel uses exp(-epsilon**2 * (x-y)**2).
+        The Fourier integral is finite only for epsilon > 1/sqrt(2).
+        """
+        mu = np.asarray(mu).reshape(-1)
+        kernel_width = float(mu[-1] if kernel is None else kernel.gamma)
+        if not np.isfinite(kernel_width) or kernel_width <= 1 / np.sqrt(2):
+            raise ValueError('The analytic Gaussian RKHS norm requires epsilon > 1/sqrt(2).')
+        width_squared = kernel_width**2
+        norm_squared = (
+            width_squared / np.sqrt(2 * width_squared - 1)
+            + 9 * width_squared / np.sqrt(0.002 * width_squared - 0.000001)
+            - 6 * width_squared / np.sqrt(1.001 * width_squared - 0.001)
+        )
+        return np.sqrt(norm_squared)
 
-        if kernel_width > 1/np.sqrt(2):
-            
-            enum  = kernel_width * np.sqrt(np.sqrt(2000*kernel_width**2 - 1) * (np.sqrt(1001*kernel_width**2 - 1) - 33541 * (2**(5/2)) * np.sqrt(2*kernel_width**2 - 1)) + 8999989448 * np.sqrt(2*kernel_width**2 - 1) * np.sqrt(1001*kernel_width**2 - 1))
-            denom = np.sqrt(np.sqrt(2*kernel_width**2 - 1) * np.sqrt(1001*kernel_width**2 - 1) * np.sqrt(2000*kernel_width**2 - 1) )
-
-            return enum / denom
-
-        else:
-            print("Warning: kernel width below limit, choosing lowest as possible")
-            kernel_width = 1/np.sqrt(2) + 1e-8
-
-            enum  = kernel_width * np.sqrt(np.sqrt(2000*kernel_width**2 - 1) * (np.sqrt(1001*kernel_width**2 - 1) - 33541 * (2**(5/2)) * np.sqrt(2*kernel_width**2 - 1)) + 8999989448 * np.sqrt(2*kernel_width**2 - 1) * np.sqrt(1001*kernel_width**2 - 1))
-            denom = np.sqrt(np.sqrt(2*kernel_width**2 - 1) * np.sqrt(1001*kernel_width**2 - 1) * np.sqrt(2000*kernel_width**2 - 1) )
-
-            return enum / denom
 
 class twoDStuff(Model): 
     def __init__(self):
@@ -144,10 +164,17 @@ import ufl
 
 
 class NonlinearModel(Model):
+    # Reference parameter used to generate u_ref, and the best known optimal
+    # objective value for this reference (used for the 'error in J' columns).
+    W_REF = np.array([0, 3, 7, 10, 0, 1, 2, 0, 10])
+    J_OPT = 3.22918e-06
+
     def __init__(self, nx=128, ny=128, alpha=1e-8, centers=None, widths=None):
-        
+
 
         super().__init__()
+        self._init_kwargs = dict(nx=nx, ny=ny, alpha=alpha, centers=centers, widths=widths)
+        self.w_ref = None
         self.dim = 9
         self.alpha = alpha
         self.u_ref = None
@@ -201,11 +228,7 @@ class NonlinearModel(Model):
         self.f = 300
 
         # weak form
-        self.F = (
-            ufl.inner(ufl.grad(self.u), ufl.grad(self.v)) * ufl.dx
-            + self.sigma_expr * self.u**3 * self.v * ufl.dx
-            - self.f * self.v * ufl.dx
-        )
+        self.F = self._residual_form()
 
         self.J = ufl.derivative(self.F, self.u)
 
@@ -236,6 +259,28 @@ class NonlinearModel(Model):
         )
 
 
+
+    def _residual_form(self):
+        """Weak residual F(u; v) of -Delta u + sigma u^3 = f."""
+        return (
+            ufl.inner(ufl.grad(self.u), ufl.grad(self.v)) * ufl.dx
+            + self.sigma_expr * self.u**3 * self.v * ufl.dx
+            - self.f * self.v * ufl.dx
+        )
+
+    def _adjoint_bilinear_form(self, p_trial, q):
+        """Linearized forward operator a'(p, q) = (grad p, grad q) + 3 sigma u^2 p q."""
+        return (ufl.inner(ufl.grad(p_trial), ufl.grad(q)) * ufl.dx
+                + 3.0 * self.sigma_expr * self.u**2 * p_trial * q * ufl.dx)
+
+    def fresh_copy(self):
+        """New instance of the same model (same constructor arguments) with the
+        same reference solution, i.e. reset internal state such as the Newton
+        initial guess."""
+        model = type(self)(**self._init_kwargs)
+        if self.w_ref is not None:
+            model.compute_reference_from_weights(self.w_ref)
+        return model
 
     def solve(self, w, return_copy=False):
         w = np.atleast_2d(np.asarray(w, dtype=np.float64)).reshape(-1)
@@ -278,10 +323,11 @@ class NonlinearModel(Model):
         if self.u_ref is None:
             raise RuntimeError("Reference solution u_ref has not been set.")
 
+        # solve() stores a flat parameter vector; normalize before comparing.
+        w = np.atleast_2d(np.asarray(w, dtype=np.float64)).reshape(-1)
         if self._last_solved_w is None or not np.array_equal(self._last_solved_w, w):
             self.solve(w)
 
-        w = np.atleast_2d(np.asarray(w, dtype=np.float64)).reshape(-1)
         self.w.value = w.astype(PETSc.ScalarType)
 
         # adjoint trial/test
@@ -292,7 +338,7 @@ class NonlinearModel(Model):
 
         # bilinear form: linearized forward operator at current u
         # a'(p, q) = (grad p, grad q) + 3 sigma u^2 p q
-        a_adj = (ufl.inner(ufl.grad(p_trial), ufl.grad(q)) * ufl.dx + 3.0 * self.sigma_expr * self.u**2 * p_trial * q * ufl.dx)
+        a_adj = self._adjoint_bilinear_form(p_trial, q)
 
         # rhs: -(u - u_ref, q)
         L_adj = -(self.u - self.u_ref) * q * ufl.dx
@@ -330,6 +376,7 @@ class NonlinearModel(Model):
         self.u_ref.x.scatter_forward()
 
     def compute_reference_from_weights(self, w_ref):
+        self.w_ref = np.asarray(w_ref, dtype=np.float64).copy()
         u_ref = self.solve(w_ref, return_copy=True)
         self.set_reference_solution(u_ref)
 
@@ -407,3 +454,57 @@ class NonlinearModel(Model):
         with io.XDMFFile(self.domain.comm, filename, "w") as xdmf:
             xdmf.write_mesh(self.domain)
             xdmf.write_function(self.u_ref)
+
+
+class NonlinearModelExtended(NonlinearModel):
+    """Extended semilinear example (reviewer suggestion): an additional
+    destabilizing reaction term -tau*u on the left-hand side,
+
+        -Delta u(x; mu) - tau u(x; mu) + sigma(x; mu) u(x; mu)^3 = f(x)  in Omega,
+                                                       u(x; mu) = 0     on dOmega,
+
+    with sigma(x; mu) = sum_i mu_i g_i(x) >= 0 as in |NonlinearModel|.
+
+    Well-posedness: for sigma >= 0 the operator u -> -Delta u - tau u + sigma u^3
+    is strictly monotone on H^1_0 as long as tau < lambda_1 = 2 pi^2 (smallest
+    Dirichlet eigenvalue of -Delta on the unit square), so the state is unique
+    and the linearized (adjoint) operator -Delta - tau + 3 sigma u^2 is coercive.
+    For tau >= lambda_1 uniqueness is lost, hence this range is rejected.
+    """
+
+    LAMBDA_1 = 2 * np.pi**2
+    W_REF = np.array([0, 3, 7, 10, 0, 1, 2, 0, 10])
+    # Best known optimal objective value per tau for W_REF, computed with
+    # examples/9D_extended/compute_reference_optimum.py.
+    # tau = 5: four L-BFGS-B starts (W_REF + 3 random) agree to 2e-14,
+    # minimizer within 4.3e-4 of W_REF in the max norm.
+    J_OPT_BY_TAU = {5.0: 3.2290729e-06}
+
+    def __init__(self, tau=5.0, **kwargs):
+        tau = float(tau)
+        if not (0.0 <= tau < self.LAMBDA_1):
+            raise ValueError(f'tau must lie in [0, 2 pi^2) = [0, {self.LAMBDA_1:.4f}) '
+                             f'for a unique state, got tau = {tau}.')
+        self.tau = tau
+        super().__init__(**kwargs)
+        self._init_kwargs['tau'] = tau
+
+    @property
+    def J_OPT(self):
+        if self.tau not in self.J_OPT_BY_TAU:
+            raise KeyError(f'No reference optimum stored for tau = {self.tau}; run '
+                           'examples/9D_extended/compute_reference_optimum.py first.')
+        return self.J_OPT_BY_TAU[self.tau]
+
+    def _tau_constant(self):
+        # A fem.Constant (instead of a Python float) keeps the term in the form
+        # even for tau = 0, where UFL would otherwise simplify it away.
+        if not hasattr(self, '_tau_const'):
+            self._tau_const = fem.Constant(self.domain, PETSc.ScalarType(self.tau))
+        return self._tau_const
+
+    def _residual_form(self):
+        return super()._residual_form() - self._tau_constant() * self.u * self.v * ufl.dx
+
+    def _adjoint_bilinear_form(self, p_trial, q):
+        return super()._adjoint_bilinear_form(p_trial, q) - self._tau_constant() * p_trial * q * ufl.dx

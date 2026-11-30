@@ -11,15 +11,15 @@ u_ref = model.compute_reference_from_weights(w_ref)
 J_test_ref = model.compute_objective(w_ref)
 
 TR_parameters={'radius': 1, 'sub_tolerance': 7.5e-5, 'max_iterations': 100, 'max_iterations_subproblem': 30, 'FOC_tolerance': 7.5e-5, 'J_tolerance': 1e-12,
-               'beta_1': 0.5, 'beta_2': 0.95, 'rho': 0.9, 'max_amount_interpolation_points': 20, 'cond_threshold': 1e20, 'gamma_adaptive': False}
+               'beta_1': 0.5, 'beta_2': 0.95, 'rho': 0.9, 'max_amount_interpolation_points': 20, 'cond_threshold': 1e20, 'gamma_adaptive': False, 'RKHS_norm_samples': 500}
 
-max_amount = 500
+max_amount = TR_parameters['RKHS_norm_samples']
 amounts = np.unique(np.logspace(np.log10(10), np.log10(max_amount), num=50).astype(int))
 
 RKHS_norms = []
 
-x, y = computeDataForRKHSNorm(model, TR_parameters, amount=max_amount)
-kernel = QuadWendland(gamma=0.009, d=model.dim)
+x, y = computeDataForRKHSNorm(model, TR_parameters)
+kernel = QuadWendland(gamma=0.008, d=model.dim)
 
 for amount in amounts: 
     nested_targets = np.r_[y[:amount], y[max_amount:max_amount + model.dim * amount]]

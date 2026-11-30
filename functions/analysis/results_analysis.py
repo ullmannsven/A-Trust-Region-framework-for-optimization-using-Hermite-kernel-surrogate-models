@@ -20,6 +20,8 @@ def prepare_data(model, amount_of_iters, gamma_list=None):
 
     data = {'FOC': np.zeros((len_gamma,1)), 'J_error': np.zeros((len_gamma,1)), 
            'counter': np.zeros((len_gamma, 1)), 'mu_error':  np.zeros((len_gamma,1)), 'mu_list': np.zeros((amount_of_iters, model.dim))}
+    data['counter_per_run'] = np.zeros((len_gamma, amount_of_iters), dtype=int)
+    data['offline_counter_per_run'] = np.zeros((len_gamma, amount_of_iters), dtype=int)
     
     return data
 
@@ -50,6 +52,7 @@ def optimize_all(model, gamma_list, TR_parameters, amount_of_iters):
     """ 
 
     data = prepare_data(model, amount_of_iters, gamma_list)
+    data['surrogates'] = [[None for _ in range(amount_of_iters)] for _ in gamma_list]
     save_radius = TR_parameters['radius']
 
     for j in range(len(gamma_list)):
@@ -59,10 +62,9 @@ def optimize_all(model, gamma_list, TR_parameters, amount_of_iters):
             kernel = kernels.QuadMatern(gamma=gamma_list[j])
         elif model.dim == 9: 
             if j > 0:
-                model = models.NonlinearModel()
-                w_ref = np.array([0, 3, 7, 10, 0, 1, 2, 0, 10])
-                u_ref = model.compute_reference_from_weights(w_ref)
-                J_test_ref = model.compute_objective(w_ref)
+                # Fresh instance of the same model class (NonlinearModel or
+                # NonlinearModelExtended) with the same reference solution.
+                model = model.fresh_copy()
             kernel = kernels.QuadWendland(gamma=gamma_list[j], d=model.dim)
             #kernel = kernels.LinearWendland(gamma=gamma_list[j], d=model.dim)
         elif model.dim == 12: 
@@ -107,7 +109,8 @@ def optimize_all(model, gamma_list, TR_parameters, amount_of_iters):
             model.fomCounter        = 0
 
             #Run TR 
-            mu_k, FOCs, J_k, RKHS_norm, RKHS_train_values, RKHS_rhs = tr_Kernel(model, kernel, TR_parameters)
+            mu_k, FOCs, J_k, RKHS_norm, RKHS_train_values, RKHS_rhs, surrogate = tr_Kernel(model, kernel, TR_parameters)
+            data['surrogates'][j][i] = surrogate
 
             #Update RKHS things
             TR_parameters['RKHS_norm']         = RKHS_norm
@@ -128,7 +131,7 @@ def optimize_all(model, gamma_list, TR_parameters, amount_of_iters):
 
             elif model.dim == 9: 
                 
-                data['J_error'][j,0]  += abs(J_k - 3.22918e-06)
+                data['J_error'][j,0]  += abs(J_k - model.J_OPT)
 
             elif model.dim == 12: 
                 data['mu_error'][j,0] += np.linalg.norm(mu_k[:-1,:] - np.array([5.00000000e-02, 5.00000000e-02, 2.23825471e+01, 2.33965046e+01, 4.87034843e+01, 4.93742278e+01, 5.23627225e+01, 5.41155631e+01, 2.35238008e+01, 2.50000000e-02, 2.50000000e-02, 2.50000000e-02]).reshape(-1,1))
@@ -138,13 +141,11 @@ def optimize_all(model, gamma_list, TR_parameters, amount_of_iters):
 
             data['FOC'][j,0] += FOCs[-1]
 
-            if model.RKHS_explicit:
-                data['counter'][j,0] += model.fomCounter
-            else: 
-                if i == 0:
-                    data['counter'][j,0]  += (model.fomCounter - 10) #TODO
-                else: 
-                    data['counter'][j,0]  += model.fomCounter
+            # Subtract measured sampling calls, not an assumed number. Ball
+            # mode, analytic norms, and reuse of the offline data all cost zero.
+            data['offline_counter_per_run'][j,i] = TR_parameters['RKHS_offline_evaluations']
+            data['counter_per_run'][j,i] = model.fomCounter - TR_parameters['RKHS_offline_evaluations']
+            data['counter'][j,0] += data['counter_per_run'][j,i]
         
             data['mu_list'][i,:]   = mu_k[:-1, 0]
 
@@ -166,6 +167,7 @@ def report_kernel_TR(data, gamma_list, amount_of_iters):
     data_new = {
         'gamma': np.array(gamma_list).T,  
         'avg. FOM evals.': data['counter'][:,0]/amount_of_iters,
+        'offline FOM evals. (total)': data['offline_counter_per_run'].sum(axis=1),
         'avg. FOC condition': data['FOC'][:,0]/amount_of_iters,
         'avg. error in J': data['J_error'][:,0]/amount_of_iters
     }

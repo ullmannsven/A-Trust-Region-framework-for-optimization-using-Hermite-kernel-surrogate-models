@@ -175,7 +175,7 @@ def optimize_all_iters(amount_of_iters, method, model):
             #data['foc'][0,0] += abs(fom_result['jac'][0])
         
         elif dim == 9: 
-            data['J_error'][0,0] += abs(fom_result.fun - 3.22918e-06)
+            data['J_error'][0,0] += abs(fom_result.fun - model.J_OPT)
             
         elif dim == 12: 
             data['J_error'][0,0]  += abs((fom_result.fun - 5.813965062384796)/(5.813965062384796))

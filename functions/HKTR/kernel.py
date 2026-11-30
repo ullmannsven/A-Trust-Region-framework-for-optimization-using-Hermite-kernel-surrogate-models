@@ -60,7 +60,9 @@ class Kernel(metaclass=abc.ABCMeta):
             else:
                 y = np.reshape(y, (1, -1))
 
-        diff  = np.sqrt(np.abs(np.sum(x**2, axis=0, keepdims=True)  + np.sum(y**2, axis=0, keepdims=True).T  - 2 * y.T @ x))      
+        # Avoid cancellation for nearby points with large coordinates.
+        # diff = np.sqrt(np.abs(np.sum(x**2, axis=0, keepdims=True) + np.sum(y**2, axis=0, keepdims=True).T - 2 * y.T @ x))
+        diff = np.linalg.norm(y[:, :, None] - x[:, None, :], axis=0)
         K     = self.phi(diff)
         phiR  = self.phiR(diff)       
         phiRR = self.phiRR(diff)  
@@ -168,7 +170,8 @@ class Kernel(metaclass=abc.ABCMeta):
             else:
                 y = np.reshape(y, (1, -1))
             
-        diff  = np.sqrt( np.abs(np.sum(x**2, axis=0, keepdims=True) + np.sum(y**2, axis=0, keepdims=True).T  - 2 * y.T @ x ) )      
+        # diff = np.sqrt(np.abs(np.sum(x**2, axis=0, keepdims=True) + np.sum(y**2, axis=0, keepdims=True).T - 2 * y.T @ x))
+        diff = np.linalg.norm(y[:, :, None] - x[:, None, :], axis=0)
 
         phiR  = self.phiR(diff)       
         phiRR = self.phiRR(diff)  
@@ -203,7 +206,8 @@ class Kernel(metaclass=abc.ABCMeta):
             else:
                 y = np.reshape(y, (1, -1))
 
-        diff       = np.sqrt( np.abs(np.sum(x**2, axis=0, keepdims=True)  + np.sum(y**2, axis=0, keepdims=True).T  - 2 * y.T @ x ))
+        # diff = np.sqrt(np.abs(np.sum(x**2, axis=0, keepdims=True) + np.sum(y**2, axis=0, keepdims=True).T - 2 * y.T @ x))
+        diff = np.linalg.norm(y[:, :, None] - x[:, None, :], axis=0)
         K          = self.phi(diff)
         phiR       = self.phiR(diff)
         
@@ -406,38 +410,70 @@ class QuadMatern(Kernel):
         else: 
             return  (gamma ** 4) * torch.exp(-gamma * r)
 
+# Previous Gaussian parameter convention, retained for reference.
+# class Gauss(Kernel):
+#     def __init__(self, gamma):
+#         self.gamma = gamma 
+#         super().__init__()
+#
+#     def phi(self,r):  
+#         return np.exp(-self.gamma*(r**2)) 
+#     
+#     def phiR(self,r):       
+#         return (-2)*self.gamma*np.exp(-self.gamma*(r**2)) 
+#     
+#     def phiRR(self,r):      
+#         return 4*self.gamma**2 * np.exp(-self.gamma*(r**2)) 
+#
+#     def phiTorch(self,r, gamma=None):
+#         if gamma is None: 
+#             return torch.exp(-self.gamma*(r**2)) 
+#         else:
+#             return torch.exp(-gamma*(r**2)) 
+#         
+#     def phiRTorch(self,r, gamma=None):  
+#         if gamma is None:
+#             return (-2)*self.gamma*torch.exp(-self.gamma*(r**2)) 
+#         else:
+#             return (-2)*gamma*torch.exp(gamma*(r**2))
+#         
+#     def phiRRTorch(self,r, gamma=None): 
+#         if gamma is None:
+#             return 4*self.gamma**2 * torch.exp(-self.gamma*(r**2))
+#         else:
+#             return 4*gamma**2 * torch.exp(-gamma*(r**2))
+#         
+#
+
 class Gauss(Kernel):
+    """Gaussian kernel exp(-gamma**2 * r**2), with gamma = paper epsilon."""
     def __init__(self, gamma):
-        self.gamma = gamma 
+        self.gamma = gamma
         super().__init__()
 
-    def phi(self,r):  
-        return np.exp(-self.gamma*(r**2)) 
-    
-    def phiR(self,r):       
-        return (-2)*self.gamma*np.exp(-self.gamma*(r**2)) 
-    
-    def phiRR(self,r):      
-        return 4*self.gamma**2 * np.exp(-self.gamma*(r**2)) 
+    def phi(self, r):
+        return np.exp(-self.gamma**2 * r**2)
 
-    def phiTorch(self,r, gamma=None):
-        if gamma is None: 
-            return torch.exp(-self.gamma*(r**2)) 
-        else:
-            return torch.exp(-gamma*(r**2)) 
-        
-    def phiRTorch(self,r, gamma=None):  
-        if gamma is None:
-            return (-2)*self.gamma*torch.exp(-self.gamma*(r**2)) 
-        else:
-            return (-2)*gamma*torch.exp(gamma*(r**2))
-        
-    def phiRRTorch(self,r, gamma=None): 
-        if gamma is None:
-            return 4*self.gamma**2 * torch.exp(-self.gamma*(r**2))
-        else:
-            return 4*gamma**2 * torch.exp(-gamma*(r**2))
-        
+    def phiR(self, r):
+        # phi'(r) / r, including its continuous value at r = 0.
+        return -2 * self.gamma**2 * self.phi(r)
+
+    def phiRR(self, r):
+        # (phi'(r) / r)' / r.
+        return 4 * self.gamma**4 * self.phi(r)
+
+    def phiTorch(self, r, gamma=None):
+        gamma = self.gamma if gamma is None else gamma
+        return torch.exp(-gamma**2 * r**2)
+
+    def phiRTorch(self, r, gamma=None):
+        gamma = self.gamma if gamma is None else gamma
+        return -2 * gamma**2 * self.phiTorch(r, gamma)
+
+    def phiRRTorch(self, r, gamma=None):
+        gamma = self.gamma if gamma is None else gamma
+        return 4 * gamma**4 * self.phiTorch(r, gamma)
+
 
 class InvMulti(Kernel):
     def __init__(self, gamma):
