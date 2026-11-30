@@ -5,7 +5,7 @@ Implementation accompanying the paper
 > **A trust-region framework for optimization using Hermite kernel surrogate models**
 > S. Ullmann, T. Ehring, R. Herkert, B. Haasdonk
 
-This repository contains the Python code that reproduces all numerical experiments reported in the paper. The core contribution is the **HKTR algorithm** (Hermite-Kernel Trust-Region, Algorithm 2 in the paper): a derivative-aware surrogate-based trust-region method for parameter optimization problems where each evaluation of the objective requires solving a (possibly expensive) full-order model (FOM), typically a PDE.
+This repository contains the Python code that reproduces all numerical experiments reported in the paper. **Note: The version of the algorithm for the latest round of revision can be found in the branch completely_new_version**. The core contribution is the **HKTR algorithm** (Hermite-Kernel Trust-Region, Algorithm 2 in the paper): a derivative-aware surrogate-based trust-region method for parameter optimization problems where each evaluation of the objective requires solving a (possibly expensive) full-order model (FOM), typically a PDE.
 
 ## What the method does
 
